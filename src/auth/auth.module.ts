@@ -11,7 +11,7 @@ import { RolesGuard } from './guards/roles.guard';
   providers: [
     AuthService,
     FirebaseIdentityClient,
-    { provide: APP_GUARD, useClass: FirebaseAuthGuard }, // secure by default; use @Public() to opt out
+    { provide: APP_GUARD, useClass: FirebaseAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],
 })

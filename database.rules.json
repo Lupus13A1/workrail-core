@@ -9,7 +9,16 @@
       ".indexOn": ["email"],
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
-        ".write": "auth != null && auth.uid === $uid"
+        "firstName": { ".write": "auth != null && auth.uid === $uid", ".validate": "newData.isString() && newData.val().length <= 50" },
+        "lastName": { ".write": "auth != null && auth.uid === $uid", ".validate": "newData.isString() && newData.val().length <= 50" },
+        "fullName": { ".write": "auth != null && auth.uid === $uid", ".validate": "newData.isString() && newData.val().length <= 101" },
+        "displayName": { ".write": "auth != null && auth.uid === $uid", ".validate": "newData.isString() && newData.val().length <= 100" },
+        "photoURL": { ".write": "auth != null && auth.uid === $uid", ".validate": "newData.isString() && newData.val().length <= 500" },
+        "updatedAt": { ".write": "auth != null && auth.uid === $uid", ".validate": "newData.isNumber()" },
+        "activeOrgId": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.isString() && root.child('orgs').child(newData.val()).child('members').child(auth.uid).child('status').val() === 'active'"
+        }
       }
     },
 

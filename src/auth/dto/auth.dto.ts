@@ -93,7 +93,7 @@ export class SessionDto {
 }
 
 export class RefreshTokenDto {
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  refreshToken: string;
+  refreshToken?: string;
 }

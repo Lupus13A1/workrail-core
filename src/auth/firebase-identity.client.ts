@@ -14,7 +14,7 @@ import { ConfigService } from '@nestjs/config';
 export interface AuthTokens {
   idToken: string;
   refreshToken: string;
-  expiresIn: number; // seconds
+  expiresIn: number;
 }
 
 export interface IdentitySignInResult extends AuthTokens {
@@ -24,21 +24,14 @@ export interface IdentitySignInResult extends AuthTokens {
 const IDENTITY_URL = 'https://identitytoolkit.googleapis.com/v1';
 const SECURE_TOKEN_URL = 'https://securetoken.googleapis.com/v1/token';
 
-/**
- * Thin wrapper around the Firebase Auth REST API (Identity Toolkit).
- * Firebase Admin SDK cannot verify passwords or exchange OAuth credentials,
- * so password / Google sign-in from the backend goes through this client.
- * Requires FIREBASE_WEB_API_KEY (Project settings > General > Web API Key).
- */
 @Injectable()
 export class FirebaseIdentityClient {
   private readonly logger = new Logger(FirebaseIdentityClient.name);
 
   constructor(private readonly config: ConfigService) {}
 
-  /** Throws early (before side effects) if the Web API key is missing. */
-  assertConfigured(): void {
-    void this.apiKey;
+  isConfigured(): boolean {
+    return Boolean(this.config.get<string>('FIREBASE_WEB_API_KEY')?.trim());
   }
 
   async signInWithPassword(email: string, password: string): Promise<IdentitySignInResult> {
@@ -50,11 +43,11 @@ export class FirebaseIdentityClient {
     return this.toResult(res);
   }
 
-  /** Exchange a raw Google OAuth credential (id_token or access_token) for a Firebase session. */
   async signInWithGoogle(credential: { idToken?: string; accessToken?: string }): Promise<IdentitySignInResult> {
     const postBody = new URLSearchParams({ providerId: 'google.com' });
     if (credential.idToken) postBody.set('id_token', credential.idToken);
     if (credential.accessToken) postBody.set('access_token', credential.accessToken);
+
     const res = await this.post(`${IDENTITY_URL}/accounts:signInWithIdp`, {
       postBody: postBody.toString(),
       requestUri: 'http://localhost',
@@ -78,10 +71,8 @@ export class FirebaseIdentityClient {
     };
   }
 
-  // ---------------------------------------------------------------------------
-
   private get apiKey(): string {
-    const key = this.config.get<string>('FIREBASE_WEB_API_KEY');
+    const key = this.config.get<string>('FIREBASE_WEB_API_KEY')?.trim();
     if (!key) throw new ServiceUnavailableException('FIREBASE_WEB_API_KEY is not configured');
     return key;
   }
@@ -112,7 +103,6 @@ export class FirebaseIdentityClient {
     return data;
   }
 
-  /** Firebase REST errors look like "WEAK_PASSWORD : Password should be at least 6 characters". */
   private mapError(raw: string): HttpException {
     const code = raw.split(' : ')[0].trim();
     switch (code) {

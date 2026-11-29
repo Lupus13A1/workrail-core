@@ -3,6 +3,8 @@ import { IsNotEmpty, IsOptional, IsString, validateSync } from 'class-validator'
 
 export class EnvVars {
   @IsOptional() @IsString() PORT?: string;
+  @IsOptional() @IsString() APP_PORT?: string;
+  @IsOptional() @IsString() APP_ENV?: string;
   @IsOptional() @IsString() CORS_ORIGINS?: string;
   @IsString() @IsNotEmpty() FIREBASE_DATABASE_URL: string;
   @IsOptional() @IsString() FIREBASE_PROJECT_ID?: string;

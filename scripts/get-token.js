@@ -1,7 +1,12 @@
+require('dotenv/config');
 const { initializeApp, cert } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 
-const API_KEY = 'AIzaSyCd8RjLgLpr64usFe9S346SHL7tFYiOmhk';
+const API_KEY = process.env.FIREBASE_WEB_API_KEY;
+if (!API_KEY) {
+  console.error('Missing FIREBASE_WEB_API_KEY in .env');
+  process.exit(1);
+}
 
 async function main() {
   const app = initializeApp({ credential: cert('./serviceAccount.json') });
@@ -25,7 +30,7 @@ async function main() {
   }
 
   const customToken = await auth.createCustomToken(targetUid);
-  const url = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${API_KEY}`;
+  const url = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${encodeURIComponent(API_KEY)}`;
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

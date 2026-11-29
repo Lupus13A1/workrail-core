@@ -35,7 +35,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         statusCode: httpStatus,
         timestamp: new Date().toISOString(),
         path: httpAdapter.getRequestUrl(ctx.getRequest()),
-        error: `${exception}`,
+        error: process.env.APP_ENV === 'local' ? `${exception}` : 'Internal server error',
       };
 
       if (process.env.APP_ENV === 'local') {
@@ -47,7 +47,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         statusCode: httpStatus,
         timestamp: new Date().toISOString(),
         path: httpAdapter.getRequestUrl(ctx.getRequest()),
-        message: exception['response']['message'] ?? exception.detail,
+        message: exception?.response?.message ?? exception?.response ?? exception?.detail,
       };
 
       if (process.env.APP_ENV === 'local') {

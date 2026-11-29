@@ -18,11 +18,21 @@
   "variable": [
     {
       "key": "baseUrl",
-      "value": "http://localhost:3000/api",
+      "value": "http://localhost:3000",
       "type": "string"
     },
     {
       "key": "firebaseIdToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "userUid",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "activeOrgId",
       "value": "",
       "type": "string"
     },
@@ -45,11 +55,12 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/health",
+              "raw": "{{baseUrl}}/api/health",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "api",
                 "health"
               ]
             },
@@ -63,26 +74,393 @@
       "name": "Auth",
       "item": [
         {
-          "name": "Get Current Token Identity",
+          "name": "1. Register (Email & Password)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json?.accessToken) pm.collectionVariables.set(\"firebaseIdToken\", json.accessToken);",
+                  "if (json?.user?.id) pm.collectionVariables.set(\"userUid\", json.user.id);",
+                  "if (json?.activeOrg?.id) pm.collectionVariables.set(\"activeOrgId\", json.activeOrg.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
           "request": {
-            "method": "GET",
-            "header": [],
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"thanet@northstar.studio\",\n  \"password\": \"Password123!\",\n  \"firstName\": \"Thanet\",\n  \"lastName\": \"Chankhua\",\n  \"orgName\": \"Northstar Workspace\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
             "url": {
-              "raw": "{{baseUrl}}/auth/me",
+              "raw": "{{baseUrl}}/api/auth/register",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "api",
                 "auth",
-                "me"
+                "register"
               ]
             },
-            "description": "ดึงข้อมูลตัวตนจาก Firebase ID Token ที่ส่งมา"
+            "description": "สมัครสมาชิกใหม่ด้วย Email/Password ผ่าน Backend พร้อมสร้าง Default Organization และเซ็ต firebaseIdToken / firebaseRefreshToken เข้า Collection Variable อัตโนมัติ"
           },
           "response": []
         },
         {
-          "name": "Set User Role (Admin Only)",
+          "name": "2. Register (Sync Client idToken)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json?.accessToken) pm.collectionVariables.set(\"firebaseIdToken\", json.accessToken);",
+                  "if (json?.user?.id) pm.collectionVariables.set(\"userUid\", json.user.id);",
+                  "if (json?.activeOrg?.id) pm.collectionVariables.set(\"activeOrgId\", json.activeOrg.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idToken\": \"{{firebaseIdToken}}\",\n  \"firstName\": \"Thanet\",\n  \"lastName\": \"Chankhua\",\n  \"orgName\": \"Northstar Workspace\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "กรณี Frontend สมัครผ่าน createUserWithEmailAndPassword เองแล้วส่ง Firebase idToken มาซิงก์ข้อมูลผู้ใช้ + สร้าง Default Organization"
+          },
+          "response": []
+        },
+        {
+          "name": "3. Login (Email & Password)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json?.accessToken) pm.collectionVariables.set(\"firebaseIdToken\", json.accessToken);",
+                  "if (json?.user?.id) pm.collectionVariables.set(\"userUid\", json.user.id);",
+                  "if (json?.activeOrg?.id) pm.collectionVariables.set(\"activeOrgId\", json.activeOrg.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"thanet@northstar.studio\",\n  \"password\": \"Password123!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "เข้าสู่ระบบด้วย Email/Password และบันทึก idToken / refreshToken ลง Collection Variable อัตโนมัติ"
+          },
+          "response": []
+        },
+        {
+          "name": "4. Google Sign-In (Firebase idToken)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json?.accessToken) pm.collectionVariables.set(\"firebaseIdToken\", json.accessToken);",
+                  "if (json?.user?.id) pm.collectionVariables.set(\"userUid\", json.user.id);",
+                  "if (json?.activeOrg?.id) pm.collectionVariables.set(\"activeOrgId\", json.activeOrg.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idToken\": \"{{firebaseIdToken}}\",\n  \"orgName\": \"Northstar Workspace\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/google",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "google"
+              ]
+            },
+            "description": "เข้าสู่ระบบหรือสมัครสมาชิกด้วย Google (กรณี Frontend ล็อกอินด้วย signInWithPopup(GoogleAuthProvider) แล้วได้ Firebase idToken มา)"
+          },
+          "response": []
+        },
+        {
+          "name": "5. Google Sign-In (Raw Google OAuth Token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json?.accessToken) pm.collectionVariables.set(\"firebaseIdToken\", json.accessToken);",
+                  "if (json?.user?.id) pm.collectionVariables.set(\"userUid\", json.user.id);",
+                  "if (json?.activeOrg?.id) pm.collectionVariables.set(\"activeOrgId\", json.activeOrg.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"googleIdToken\": \"<RAW_GOOGLE_OAUTH_ID_TOKEN>\",\n  \"orgName\": \"Northstar Workspace\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/google",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "google"
+              ]
+            },
+            "description": "แลก Google OAuth id_token (หรือเปลี่ยนคีย์เป็น googleAccessToken) เป็น Firebase Session พร้อมบันทึก Token ลงตัวแปรอัตโนมัติ"
+          },
+          "response": []
+        },
+        {
+          "name": "6. Sync Session (Any Provider idToken)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json?.accessToken) pm.collectionVariables.set(\"firebaseIdToken\", json.accessToken);",
+                  "if (json?.user?.id) pm.collectionVariables.set(\"userUid\", json.user.id);",
+                  "if (json?.activeOrg?.id) pm.collectionVariables.set(\"activeOrgId\", json.activeOrg.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idToken\": \"{{firebaseIdToken}}\",\n  \"firstName\": \"Thanet\",\n  \"lastName\": \"Chankhua\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/session",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "session"
+              ]
+            },
+            "description": "ตรวจสอบ Firebase idToken และซิงก์ข้อมูลผู้ใช้ใน /users/{uid} พร้อมสร้าง Default Organization หากเป็นผู้ใช้ใหม่"
+          },
+          "response": []
+        },
+        {
+          "name": "7. Refresh Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json?.accessToken) pm.collectionVariables.set(\"firebaseIdToken\", json.accessToken);",
+                  "if (json?.user?.id) pm.collectionVariables.set(\"userUid\", json.user.id);",
+                  "if (json?.activeOrg?.id) pm.collectionVariables.set(\"activeOrgId\", json.activeOrg.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "refresh"
+              ]
+            },
+            "description": "ต่ออายุ accessToken โดยใช้ HttpOnly Cookie (wr_rt) ที่เบราว์เซอร์หรือ Postman แนบให้อัตโนมัติ"
+          },
+          "response": []
+        },
+        {
+          "name": "8. Logout (Revoke Refresh Tokens)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "ต่ออายุ accessToken โดยใช้ HttpOnly Cookie (wr_rt) ที่เบราว์เซอร์หรือ Postman แนบให้อัตโนมัติ",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "9. Set User Role (Admin Only)",
           "request": {
             "method": "POST",
             "header": [
@@ -93,7 +471,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"uid\": \"<target-user-uid>\",\n  \"role\": \"admin\"\n}",
+              "raw": "{\n  \"uid\": \"{{userUid}}\",\n  \"role\": \"admin\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -101,16 +479,37 @@
               }
             },
             "url": {
-              "raw": "{{baseUrl}}/auth/role",
+              "raw": "{{baseUrl}}/api/auth/role",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "api",
                 "auth",
                 "role"
               ]
             },
-            "description": "กำหนด role ('admin' หรือ 'user') ให้ผู้ใช้ (ต้องใช้สิทธิ์ admin)"
+            "description": "กำหนด role ('admin' หรือ 'user') ให้ผู้ใช้ตาม uid (ต้องเรียกด้วย Token ของ Admin)"
+          },
+          "response": []
+        },
+        {
+          "name": "10. Get Current Token Identity (Me)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "ดึงข้อมูลตัวตนจาก Firebase ID Token ที่ส่งมาใน Authorization: Bearer {{firebaseIdToken}}"
           },
           "response": []
         }
@@ -119,25 +518,6 @@
     {
       "name": "Users",
       "item": [
-        {
-          "name": "Get or Create My Profile",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/users/me",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "users",
-                "me"
-              ]
-            },
-            "description": "ดึงข้อมูลโปรไฟล์ผู้ใช้จาก RTDB (ถ้ายังไม่มีจะสร้างให้อัตโนมัติ)"
-          },
-          "response": []
-        },
         {
           "name": "Update My Profile",
           "request": {
@@ -150,7 +530,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"displayName\": \"Thanet Chankhua\",\n  \"photoURL\": \"https://example.com/avatar.png\"\n}",
+              "raw": "{\n  \"displayName\": \"Thanet Chankhua\",\n  \"photoURL\": \"\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -158,16 +538,37 @@
               }
             },
             "url": {
-              "raw": "{{baseUrl}}/users/me",
+              "raw": "{{baseUrl}}/api/users/me",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "api",
                 "users",
                 "me"
               ]
             },
-            "description": "อัปเดต displayName และ/หรือ photoURL ของตัวเองใน RTDB"
+            "description": "อัปเดต displayName และ/หรือ photoURL (ถ้าส่ง photoURL เป็นค่าว่าง ระบบจะตั้งเป็นรูป DiceBear Initials ให้อัตโนมัติ)"
+          },
+          "response": []
+        },
+        {
+          "name": "Get or Create My Profile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "me"
+              ]
+            },
+            "description": "ดึงข้อมูลโปรไฟล์ผู้ใช้จาก RTDB (ถ้ายังไม่มีจะสร้างให้อัตโนมัติ)"
           },
           "response": []
         }
@@ -210,11 +611,12 @@
               }
             },
             "url": {
-              "raw": "{{baseUrl}}/mcp/servers",
+              "raw": "{{baseUrl}}/api/mcp/servers",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "api",
                 "mcp",
                 "servers"
               ]
@@ -257,55 +659,17 @@
               }
             },
             "url": {
-              "raw": "{{baseUrl}}/mcp/servers",
+              "raw": "{{baseUrl}}/api/mcp/servers",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "api",
                 "mcp",
                 "servers"
               ]
             },
             "description": "สร้าง MCP Server แบบ stdio"
-          },
-          "response": []
-        },
-        {
-          "name": "List My MCP Servers",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/mcp/servers",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "mcp",
-                "servers"
-              ]
-            },
-            "description": "แสดงรายการ MCP Server ทั้งหมดของผู้ใช้"
-          },
-          "response": []
-        },
-        {
-          "name": "Get MCP Server by ID",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/mcp/servers/{{serverId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "mcp",
-                "servers",
-                "{{serverId}}"
-              ]
-            },
-            "description": "ดึงรายละเอียด MCP Server ตาม ID"
           },
           "response": []
         },
@@ -329,11 +693,12 @@
               }
             },
             "url": {
-              "raw": "{{baseUrl}}/mcp/servers/{{serverId}}",
+              "raw": "{{baseUrl}}/api/mcp/servers/{{serverId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "api",
                 "mcp",
                 "servers",
                 "{{serverId}}"
@@ -344,16 +709,58 @@
           "response": []
         },
         {
+          "name": "List My MCP Servers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/mcp/servers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "mcp",
+                "servers"
+              ]
+            },
+            "description": "แสดงรายการ MCP Server ทั้งหมดของผู้ใช้"
+          },
+          "response": []
+        },
+        {
+          "name": "Get MCP Server by ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/mcp/servers/{{serverId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "mcp",
+                "servers",
+                "{{serverId}}"
+              ]
+            },
+            "description": "ดึงรายละเอียด MCP Server ตาม ID"
+          },
+          "response": []
+        },
+        {
           "name": "Delete MCP Server",
           "request": {
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/mcp/servers/{{serverId}}",
+              "raw": "{{baseUrl}}/api/mcp/servers/{{serverId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
+                "api",
                 "mcp",
                 "servers",
                 "{{serverId}}"

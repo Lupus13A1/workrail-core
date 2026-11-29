@@ -20,11 +20,13 @@
 │       ├── fullName: "Thanet Chankhua"
 │       ├── initials: "TC"
 │       ├── avatarColor: "avatar-mint"
+│       ├── photoURL: "https://api.dicebear.com/9.x/initials/svg?seed=Thanet+Chankhua" # รูปจาก Provider หรือ fallback เป็น DiceBear Initials
 │       ├── authProviders: ["password", "google.com"]
 │       ├── activeOrgId: "org_01H..."           # Organization ที่ผู้ใช้เปิดใช้งานอยู่ล่าสุด
 │       ├── orgs:                               # รายชื่อ Organization ที่ผู้ใช้นี้เป็นสมาชิก
 │       │   └── {orgId}: { role: "Org admin", joinedAt: 1732380000000 }
-│       └── createdAt: 1732380000000
+│       ├── createdAt: 1732380000000
+│       └── lastLoginAt: 1732380000000
 │
 ├── access_tokens/
 │   └── {tokenHash}/                            # SHA-256 ของ board_pat_... หรือ OAuth token

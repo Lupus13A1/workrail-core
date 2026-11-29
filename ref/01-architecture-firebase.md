@@ -38,7 +38,7 @@ flowchart TB
 
     subgraph Backend["Workrail Backend Server (NestJS / Express / Node.js + firebase-admin)"]
         subgraph Controllers["API & Transport Layer"]
-            REST["REST API Controllers (/api/v1/orgs/:orgId/*)"]
+            REST["REST API Controllers (/api/auth/*, /api/orgs/:orgId/*)"]
             MCP["MCP Streamable HTTP Gateway (/mcp)"]
         end
 
@@ -83,21 +83,24 @@ flowchart TB
 ## 2. การทำงานร่วมกันระหว่าง Frontend, Backend และ Firebase ในรูปแบบแพลตฟอร์ม
 
 ### 2.1 ขั้นตอน Authentication & การสร้าง Default Organization อัตโนมัติ
-1. **ฝั่ง Frontend (`/login`, `/register`, `/forgot-password`):**
-   - ใช้ Firebase Client SDK (`firebase/auth`):
-     - สมัครสมาชิก: `createUserWithEmailAndPassword(auth, email, password)`
-     - เข้าสู่ระบบ: `signInWithEmailAndPassword(auth, email, password)`
-     - **Third-Party Login (ปุ่ม Continue with Google):** `signInWithPopup(auth, new GoogleAuthProvider())`
-     - ลืมรหัสผ่าน: `sendPasswordResetEmail(auth, email)`
-   - เมื่อสำเร็จ ดึง `const idToken = await user.getIdToken()` แล้วเรียก `POST /api/v1/auth/session` หรือ `POST /api/v1/auth/third-party`
-2. **ฝั่ง Backend (`AuthGuard` & `AuthModule`):**
-   - ตรวจสอบ Token ด้วย `admin.auth().verifyIdToken(idToken, true)`
-   - ตรวจสอบใน RTDB ที่ `/users/${decoded.uid}`:
+1. **ฝั่ง Frontend (`/login`, `/register`, `/forgot-password`) หรือเรียกผ่าน Backend API โดยตรง:**
+   - **กรณีเรียกผ่าน Backend REST API (`/api/auth/*`):**
+     - สมัครสมาชิก (Email/Password): `POST /api/auth/register` ด้วย `{ email, password, firstName, lastName, orgName? }`
+     - เข้าสู่ระบบ (Email/Password): `POST /api/auth/login` ด้วย `{ email, password }`
+     - เข้าสู่ระบบด้วย Google: `POST /api/auth/google` ด้วย `{ idToken }` (Firebase) หรือ `{ googleIdToken }` / `{ googleAccessToken }`
+     - ต่ออายุ Token: `POST /api/auth/refresh` ด้วย `{ refreshToken }`
+   - **กรณีใช้ Firebase Client SDK (`firebase/auth`) บนเว็บ:**
+     - สมัครสมาชิก: `createUserWithEmailAndPassword(auth, email, password)` → ส่ง `idToken` มาที่ `POST /api/auth/register`
+     - เข้าสู่ระบบ: `signInWithEmailAndPassword(auth, email, password)` → ส่ง `idToken` มาที่ `POST /api/auth/session`
+     - **Third-Party Login (ปุ่ม Continue with Google):** `signInWithPopup(auth, new GoogleAuthProvider())` → ส่ง `idToken` มาที่ `POST /api/auth/google` หรือ `POST /api/auth/session`
+2. **ฝั่ง Backend (`FirebaseAuthGuard` & `AuthModule`):**
+   - ตรวจสอบเงื่อนไขและดักจับข้อผิดพลาดตั้งแต่ต้นทางใน `AuthController` (ตรวจรูปแบบข้อมูล, ตรวจ JWT format, ตรวจ `verifyIdToken(idToken, true)`, ตรวจ `sign_in_provider`, และตรวจอีเมลซ้ำก่อนสร้างบัญชี)
+   - ตรวจสอบใน RTDB ที่ `/users/${decoded.uid}` (ใช้ `ref.transaction()` เพื่อป้องกันการสร้างซ้ำ):
      - **กรณีผู้ใช้ใหม่ (เพิ่งสมัครหรือเข้าด้วย Google ครั้งแรก):**
-       1. สร้างข้อมูลผู้ใช้ใน `/users/${uid}`
-       2. สร้าง **Default Organization (`org_${nanoid}`)** ใน `/orgs/${orgId}` (เช่น ชื่อ `"${firstName}'s Workspace"`) โดยตั้งผู้ใช้นั้นเป็น `owner` (`role: "Org admin"`)
-       3. บันทึก `activeOrgId: orgId` และ `orgs: { [orgId]: "Org admin" }` ลงใน `/users/${uid}`
-     - **กรณีผู้ใช้เดิม:** คืนข้อมูลผู้ใช้พร้อมรายการ `orgs` ทั้งหมดที่ผู้ใช้นั้นเป็นสมาชิก และ `activeOrgId` ล่าสุด
+       1. สร้างข้อมูลผู้ใช้ใน `/users/${uid}` (หากไม่มีรูปโปรไฟล์ จะสร้าง URL รูป **DiceBear Initials** ให้อัตโนมัติผ่าน `helper/image.ts`)
+       2. สร้าง **Default Organization (`org_${hex}`)** ใน `/orgs/${orgId}` (เช่น ชื่อ `"${firstName}'s Workspace"`) โดยตั้งผู้ใช้นั้นเป็น `owner` (`role: "Org admin"`)
+       3. บันทึก `activeOrgId: orgId` และ `orgs: { [orgId]: { role: "Org admin", joinedAt } }` ลงใน `/users/${uid}`
+     - **กรณีผู้ใช้เดิม:** อัปเดต `authProviders` / `lastLoginAt` (และอัปเกรดรูปจาก DiceBear เป็นรูปจริงหากล็อกอินด้วย Google) แล้วคืนข้อมูลผู้ใช้พร้อมรายการ `orgs` ทั้งหมดและ `activeOrg` ล่าสุด
 
 ### 2.2 การแยกข้อมูลตาม Organization (`orgId`) บน Firebase Realtime Database
 - เมื่อผู้ใช้อยู่ในองค์กรใด (`activeOrgId`) Frontend จะ Subscribe ข้อมูลแบบ Real-time (`onValue`) ภายใต้ Path ขององค์กรนั้นเท่านั้น:

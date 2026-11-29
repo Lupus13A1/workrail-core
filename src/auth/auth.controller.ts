@@ -1,289 +1,260 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Get,
   HttpCode,
   HttpException,
   HttpStatus,
-  InternalServerErrorException,
-  Logger,
+  NotFoundException,
   Post,
+  Req,
+  Res,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { AuthService } from './auth.service';
+import { Throttle } from '@nestjs/throttler';
+import type { Request, Response } from 'express';
+import type { DecodedIdToken } from 'firebase-admin/auth';
+import { FirebaseService } from '../firebase/firebase.service';
+import { AuthService, SessionResult } from './auth.service';
+import { FirebaseIdentityClient } from './firebase-identity.client';
+import {
+  assertAllowedProvider,
+  clearRefreshCookie,
+  mapTokenVerifyError,
+  readRefreshCookie,
+  setNoStore,
+  setRefreshCookie,
+} from './auth.constants';
 import { CurrentUser, Public, Roles } from '../common/decorators/auth.decorators';
 import type { AuthUser } from '../common/decorators/auth.decorators';
 import { Role } from '../common/role.enum';
 import { SetRoleDto } from './dto/set-role.dto';
 import { GoogleLoginDto, LoginDto, RefreshTokenDto, RegisterDto, SessionDto } from './dto/auth.dto';
+import { buildAvatarSeed, resolveImage } from '../helper/image';
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-/** Basic JWT shape check (`header.payload.signature`) to reject obviously malformed ID tokens upfront. */
-const JWT_SHAPE_REGEX = /^[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+$/;
-
-@Controller('auth')
+@Throttle({ default: { limit: 10, ttl: 60_000 } })
+@Controller('/api/auth')
 export class AuthController {
-  private readonly logger = new Logger(AuthController.name);
+  constructor(
+    private readonly auth: AuthService,
+    private readonly firebase: FirebaseService,
+    private readonly identity: FirebaseIdentityClient,
+  ) {}
 
-  constructor(private readonly auth: AuthService) {}
-
-  /** Email/Password sign-up (server-side, or sync after client createUserWithEmailAndPassword). */
   @Public()
-  @Post('register')
-  async register(@Body() dto: RegisterDto) {
-    return this.execute('register', async () => {
-      this.assertBodyPresent(dto);
+  @Post('/register')
+  async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: Response) {
+    setNoStore(res);
+    const firstName = this.requireText(dto.firstName, 'firstName');
+    const lastName = this.requireText(dto.lastName, 'lastName');
+    const orgName = this.optionalText(dto.orgName, 'orgName');
 
-      if (!dto.firstName?.trim() || !dto.lastName?.trim()) {
-        throw new BadRequestException({
-          code: 'INVALID_NAME',
-          message: 'firstName and lastName are required and cannot be blank',
-        });
+    const hasIdToken = Boolean(dto.idToken?.trim());
+    const hasCredentials = Boolean(dto.email?.trim() || dto.password);
+
+    if (hasIdToken && hasCredentials) {
+      throw new BadRequestException({
+        code: 'AMBIGUOUS_REGISTER_PAYLOAD',
+        message: 'Provide either idToken OR email and password, not both',
+      });
+    }
+
+    if (hasIdToken) {
+      const decoded = await this.verifyToken(dto.idToken!.trim(), 'password');
+      const existing = await this.firebase.db.ref(`users/${decoded.uid}`).get();
+      if (existing.exists()) {
+        throw new ConflictException({ code: 'USER_ALREADY_REGISTERED', message: 'Account is already registered' });
       }
+      const result = await this.auth.registerWithVerifiedToken(decoded, { firstName, lastName, orgName });
+      return this.finalizeSession(res, result);
+    }
 
-      const hasIdToken = Boolean(dto.idToken?.trim());
-      const hasEmailOrPassword = Boolean(dto.email?.trim() || dto.password);
+    const email = this.requireText(dto.email, 'email').toLowerCase();
+    const password = this.requireText(dto.password, 'password');
 
-      if (hasIdToken && hasEmailOrPassword) {
-        throw new BadRequestException({
-          code: 'AMBIGUOUS_REGISTER_PAYLOAD',
-          message: 'Provide either idToken (client-side signup) OR email and password (server-side signup), not both',
-        });
-      }
+    this.requireIdentityConfig();
+    await this.assertEmailAvailable(email);
 
-      if (hasIdToken) {
-        dto.idToken = dto.idToken!.trim();
-        this.assertValidJwtFormat(dto.idToken, 'idToken');
-      } else {
-        const email = dto.email?.trim().toLowerCase();
-        if (!email || !EMAIL_REGEX.test(email)) {
-          throw new BadRequestException({
-            code: 'INVALID_EMAIL',
-            message: 'A valid email address is required for registration',
-          });
-        }
-        if (!dto.password || dto.password.length < 8) {
-          throw new BadRequestException({
-            code: 'WEAK_PASSWORD',
-            message: 'Password is required and must be at least 8 characters long',
-          });
-        }
-        dto.email = email;
-      }
-
-      dto.firstName = dto.firstName.trim();
-      dto.lastName = dto.lastName.trim();
-      if (dto.orgName) dto.orgName = dto.orgName.trim();
-
-      return await this.auth.register(dto);
-    });
+    const result = await this.auth.registerWithEmailPassword({ email, password, firstName, lastName, orgName });
+    return this.finalizeSession(res, result);
   }
 
-  /** Email/Password sign-in. */
   @Public()
-  @Post('login')
+  @Post('/login')
   @HttpCode(HttpStatus.OK)
-  async login(@Body() dto: LoginDto) {
-    return this.execute('login', async () => {
-      this.assertBodyPresent(dto);
+  async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
+    setNoStore(res);
+    const email = this.requireText(dto.email, 'email').toLowerCase();
+    const password = this.requireText(dto.password, 'password');
 
-      const email = dto.email?.trim().toLowerCase();
-      if (!email || !EMAIL_REGEX.test(email)) {
-        throw new BadRequestException({
-          code: 'INVALID_EMAIL',
-          message: 'A valid email address is required',
-        });
-      }
-      if (!dto.password || !dto.password.trim()) {
-        throw new BadRequestException({
-          code: 'MISSING_PASSWORD',
-          message: 'Password is required',
-        });
-      }
-      dto.email = email;
-
-      return await this.auth.login(dto);
-    });
+    this.requireIdentityConfig();
+    const result = await this.auth.login({ email, password });
+    return this.finalizeSession(res, result);
   }
 
-  /** Google sign-in / sign-up (creates the account + default org on first login). */
   @Public()
-  @Post('google')
+  @Post('/google')
   @HttpCode(HttpStatus.OK)
-  async google(@Body() dto: GoogleLoginDto) {
-    return this.execute('google', async () => {
-      this.assertBodyPresent(dto);
+  async google(@Body() dto: GoogleLoginDto, @Res({ passthrough: true }) res: Response) {
+    setNoStore(res);
+    const orgName = this.optionalText(dto.orgName, 'orgName');
+    const idToken = dto.idToken?.trim();
+    const googleIdToken = dto.googleIdToken?.trim();
+    const googleAccessToken = dto.googleAccessToken?.trim();
 
-      const provided = [dto.idToken, dto.googleIdToken, dto.googleAccessToken].filter(
-        (v) => typeof v === 'string' && v.trim().length > 0,
-      );
+    const count = [idToken, googleIdToken, googleAccessToken].filter(Boolean).length;
+    if (count !== 1) {
+      throw new BadRequestException({
+        code: 'INVALID_GOOGLE_CREDENTIAL',
+        message: 'Provide exactly one of idToken, googleIdToken, or googleAccessToken',
+      });
+    }
 
-      if (provided.length === 0) {
-        throw new BadRequestException({
-          code: 'MISSING_GOOGLE_CREDENTIAL',
-          message: 'Provide one of idToken, googleIdToken, or googleAccessToken',
-        });
-      }
-      if (provided.length > 1) {
-        throw new BadRequestException({
-          code: 'AMBIGUOUS_GOOGLE_CREDENTIAL',
-          message: 'Provide physical credential using only one of idToken, googleIdToken, or googleAccessToken',
-        });
-      }
+    if (idToken) {
+      const decoded = await this.verifyToken(idToken, 'google.com');
+      const result = await this.auth.googleWithVerifiedToken(decoded, { orgName });
+      return this.finalizeSession(res, result);
+    }
 
-      if (dto.idToken) this.assertValidJwtFormat(dto.idToken, 'idToken');
-      if (dto.googleIdToken) this.assertValidJwtFormat(dto.googleIdToken, 'googleIdToken');
-
-      return await this.auth.google(dto);
-    });
+    this.requireIdentityConfig();
+    const result = await this.auth.googleWithOAuthCredential({ googleIdToken, googleAccessToken, orgName });
+    return this.finalizeSession(res, result);
   }
 
-  /** Sync any Firebase ID token obtained by the client SDK (any provider). */
   @Public()
-  @Post('session')
+  @Post('/session')
   @HttpCode(HttpStatus.OK)
-  async session(@Body() dto: SessionDto) {
-    return this.execute('session', async () => {
-      this.assertBodyPresent(dto);
+  async session(@Body() dto: SessionDto, @Res({ passthrough: true }) res: Response) {
+    setNoStore(res);
+    const idToken = this.requireText(dto.idToken, 'idToken');
+    const firstName = this.optionalText(dto.firstName, 'firstName');
+    const lastName = this.optionalText(dto.lastName, 'lastName');
 
-      if (!dto.idToken?.trim()) {
-        throw new BadRequestException({
-          code: 'MISSING_ID_TOKEN',
-          message: 'idToken is required',
-        });
-      }
-      this.assertValidJwtFormat(dto.idToken, 'idToken');
-
-      return await this.auth.session(dto);
-    });
+    const decoded = await this.verifyToken(idToken);
+    const result = await this.auth.sessionWithVerifiedToken(decoded, { firstName, lastName });
+    return this.finalizeSession(res, result);
   }
 
-  /** Exchange a refresh token for a new ID token. */
   @Public()
-  @Post('refresh')
+  @Post('/refresh')
   @HttpCode(HttpStatus.OK)
-  async refresh(@Body() dto: RefreshTokenDto) {
-    return this.execute('refresh', async () => {
-      this.assertBodyPresent(dto);
+  async refresh(@Req() req: Request, @Body() dto: RefreshTokenDto, @Res({ passthrough: true }) res: Response) {
+    setNoStore(res);
+    const token = readRefreshCookie(req) || dto?.refreshToken?.trim();
+    if (!token) {
+      throw new UnauthorizedException({
+        code: 'MISSING_REFRESH_TOKEN',
+        message: 'Refresh token cookie is missing, please sign in again',
+      });
+    }
 
-      const token = dto.refreshToken?.trim();
-      if (!token || token.length < 10) {
-        throw new BadRequestException({
-          code: 'INVALID_REFRESH_TOKEN',
-          message: 'A valid refreshToken is required',
-        });
-      }
-
-      return await this.auth.refresh(token);
-    });
+    this.requireIdentityConfig();
+    const refreshed = await this.auth.refresh(token);
+    setRefreshCookie(res, refreshed.refreshToken);
+    return {
+      accessToken: refreshed.idToken,
+      expiresIn: refreshed.expiresIn,
+    };
   }
 
-  /** Revoke all refresh tokens of the current user. */
-  @Post('logout')
+  @Post('/logout')
   @HttpCode(HttpStatus.OK)
-  async logout(@CurrentUser() user: AuthUser) {
-    return this.execute('logout', async () => {
-      this.assertAuthenticatedUser(user);
-      return await this.auth.logout(user.uid);
-    });
+  async logout(@CurrentUser() user: AuthUser, @Res({ passthrough: true }) res: Response) {
+    setNoStore(res);
+    clearRefreshCookie(res);
+    await this.assertUserExists(user.uid);
+    return this.auth.logout(user.uid);
   }
 
-  /** Identity from the verified Firebase ID token. */
-  @Get('me')
-  me(@CurrentUser() user: AuthUser) {
-    return this.execute('me', () => {
-      this.assertAuthenticatedUser(user);
-      return {
-        uid: user.uid,
-        email: user.email ?? null,
-        name: user.name ?? null,
-        picture: user.picture ?? null,
-        provider: user.firebase?.sign_in_provider ?? null,
-        role: user.role ?? Role.User,
-      };
-    });
-  }
-
-  @Post('role')
+  @Post('/role')
   @Roles(Role.Admin)
   async setRole(@CurrentUser() user: AuthUser, @Body() dto: SetRoleDto) {
-    return this.execute('setRole', async () => {
-      this.assertAuthenticatedUser(user);
-      this.assertBodyPresent(dto);
-
-      const targetUid = dto.uid?.trim();
-      if (!targetUid) {
-        throw new BadRequestException({
-          code: 'INVALID_UID',
-          message: 'Target user uid is required',
-        });
-      }
-      if (!Object.values(Role).includes(dto.role)) {
-        throw new BadRequestException({
-          code: 'INVALID_ROLE',
-          message: `role must be one of: ${Object.values(Role).join(', ')}`,
-        });
-      }
-      if (targetUid === user.uid && dto.role !== Role.Admin) {
-        throw new BadRequestException({
-          code: 'SELF_ROLE_DEMOTION_FORBIDDEN',
-          message: 'Cannot remove your own admin role',
-        });
-      }
-
-      return await this.auth.setRole(targetUid, dto.role);
-    });
-  }
-
-  // ---------------------------------------------------------------------------
-  // Upfront Validation & Centralized Controller Error Boundary
-  // ---------------------------------------------------------------------------
-
-  private assertBodyPresent(dto: unknown): void {
-    if (!dto || typeof dto !== 'object') {
+    const targetUid = this.requireText(dto.uid, 'uid');
+    if (targetUid === user.uid && dto.role !== Role.Admin) {
       throw new BadRequestException({
-        code: 'INVALID_REQUEST_BODY',
-        message: 'Request body is required and must be a valid JSON object',
+        code: 'SELF_ROLE_DEMOTION_FORBIDDEN',
+        message: 'Cannot remove your own admin role',
+      });
+    }
+
+    await this.assertUserExists(targetUid);
+    return this.auth.setRole(targetUid, dto.role);
+  }
+
+  @Get('/me')
+  async me(@CurrentUser() user: AuthUser, @Res({ passthrough: true }) res: Response) {
+    setNoStore(res);
+    const snap = await this.firebase.db.ref(`users/${user.uid}`).get();
+    const profile = snap.val();
+    const name = profile?.fullName ?? user.name ?? null;
+    const email = profile?.email ?? user.email ?? null;
+    return {
+      uid: user.uid,
+      email,
+      name,
+      photoURL: resolveImage(profile?.photoURL ?? user.picture, buildAvatarSeed(name, email)),
+      provider: user.firebase?.sign_in_provider ?? null,
+      role: user.role ?? Role.User,
+    };
+  }
+
+  private finalizeSession(res: Response, { refreshToken, ...payload }: SessionResult) {
+    if (refreshToken) {
+      setRefreshCookie(res, refreshToken);
+    }
+    return payload;
+  }
+
+  private requireText(value: string | undefined, field: string): string {
+    const trimmed = value?.trim();
+    if (!trimmed) {
+      throw new BadRequestException({ code: 'INVALID_INPUT', message: `${field} is required` });
+    }
+    return trimmed;
+  }
+
+  private optionalText(value: string | undefined, field: string): string | undefined {
+    if (value === undefined) return undefined;
+    return this.requireText(value, field);
+  }
+
+  private requireIdentityConfig(): void {
+    if (!this.identity.isConfigured()) {
+      throw new ServiceUnavailableException({
+        code: 'AUTH_PROVIDER_UNCONFIGURED',
+        message: 'FIREBASE_WEB_API_KEY is not configured on the server',
       });
     }
   }
 
-  private assertValidJwtFormat(token: string, fieldName: string): void {
-    if (!JWT_SHAPE_REGEX.test(token.trim())) {
-      throw new BadRequestException({
-        code: 'MALFORMED_TOKEN',
-        message: `${fieldName} is not a valid JWT format`,
-      });
-    }
+  private async verifyToken(idToken: string, expectedProvider?: string): Promise<DecodedIdToken> {
+    const decoded = await this.firebase.verifyIdToken(idToken).catch(mapTokenVerifyError);
+    assertAllowedProvider(decoded, expectedProvider);
+    return decoded;
   }
 
-  private assertAuthenticatedUser(user: AuthUser | undefined | null): asserts user is AuthUser {
-    if (!user || !user.uid) {
-      throw new UnauthorizedException({
-        code: 'UNAUTHENTICATED',
-        message: 'Authenticated user context is missing or invalid',
-      });
-    }
-  }
-
-  /**
-   * Executes controller logic within a unified error boundary:
-   * - Preserves known NestJS `HttpException`s (400, 401, 403, 404, 409, 429, 503) with clear `code` & `message`.
-   * - Catches unexpected errors and translates them into a safe 500 response without leaking internals.
-   */
-  private async execute<T>(action: string, handler: () => Promise<T> | T): Promise<T> {
+  private async assertEmailAvailable(email: string): Promise<void> {
     try {
-      return await handler();
-    } catch (err) {
-      if (err instanceof HttpException) {
-        throw err;
+      await this.firebase.auth.getUserByEmail(email);
+      throw new ConflictException({ code: 'EMAIL_EXISTS', message: 'Email is already registered' });
+    } catch (err: any) {
+      if (err instanceof HttpException) throw err;
+      if (err?.code === 'auth/user-not-found') return;
+      throw new BadRequestException({ code: 'INVALID_EMAIL', message: 'Email address is invalid' });
+    }
+  }
+
+  private async assertUserExists(uid: string): Promise<void> {
+    try {
+      await this.firebase.auth.getUser(uid);
+    } catch (err: any) {
+      if (err?.code === 'auth/user-not-found') {
+        throw new NotFoundException({ code: 'USER_NOT_FOUND', message: `User '${uid}' not found` });
       }
-      this.logger.error(`[AuthController.${action}] Unexpected error`, (err as Error)?.stack ?? err);
-      throw new InternalServerErrorException({
-        code: 'AUTH_INTERNAL_ERROR',
-        message: 'An unexpected error occurred while processing the authentication request',
-      });
+      throw err;
     }
   }
 }
